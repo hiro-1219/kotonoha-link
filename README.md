@@ -89,10 +89,44 @@ cursor:
 
 口調や長さのルールは **Markdown を編集するだけ** で変更できます。プログラムの再ビルドは不要です（`cursor-voice start` を再起動）。
 
+## 会話記憶（セッションをまたぐ記憶）
+
+Complementary Learning Systems (CLS) に着想した **二重記憶** で、会話で得た情報をユーザー単位で永続化します。
+
+| 記憶の種類 | 役割 | 例 |
+|-----------|------|-----|
+| エピソード記憶（海馬型） | ターン単位の生ログ | 「ユーザー: コーヒーが好き → 応答: 覚えた」 |
+| 意味記憶（新皮質型） | 統合された gist | 「ユーザーはコーヒーが好き」 |
+
+- **保存場所**: `%USERPROFILE%\.cursor-voice\memory\memory.db`（プロジェクト外・全プロジェクト共通）
+- **想起**: 各発話前に関連記憶を検索し Agent へ注入（同一セッションの直近ターンは除外）
+- **統合**: セッション終了時、および N ターンごとにエピソード → 意味記憶へ consolidation
+- **忘却**: べき乗則による strength 減衰 + 低 strength の枝刈り
+
+```yaml
+memory:
+  enabled: true
+  store_dir: null          # null → ~/.cursor-voice/memory/
+  max_episodes: 3          # 想起時に注入するエピソード数
+  max_semantics: 5         # 想起時に注入する意味記憶数
+  max_context_chars: 600   # 注入テキスト上限
+  consolidate_every_n_turns: 10
+```
+
+```bash
+# 保存済み記憶の一覧
+uv run cursor-voice memory list
+
+# すべての記憶を削除
+uv run cursor-voice memory forget --all
+```
+
 ## アーキテクチャ
 
 ```
-マイク → faster-whisper → Cursor SDK Agent → A.I.VOICE Editor → スピーカー
+マイク → faster-whisper → [記憶想起] → Cursor SDK Agent → A.I.VOICE Editor → スピーカー
+                              ↑
+                    ~/.cursor-voice/memory/
 ```
 
 - TTS は A.I.VOICE Editor の `Play()` で再生（VOICEVOX 不要）

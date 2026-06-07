@@ -102,12 +102,27 @@ class OrchestratorConfig:
 
 
 @dataclass
+class MemoryConfig:
+    enabled: bool = True
+    store_dir: str | None = None
+    max_episodes: int = 3
+    max_semantics: int = 5
+    max_context_chars: int = 600
+    consolidate_every_n_turns: int = 10
+    half_life_days: float = 7.0
+    decay_exponent: float = 1.1
+    forget_threshold: float = 0.05
+    retrieval_boost: float = 0.1
+
+
+@dataclass
 class AppConfig:
     cursor: CursorConfig = field(default_factory=CursorConfig)
     stt: SttConfig = field(default_factory=SttConfig)
     tts: TtsConfig = field(default_factory=TtsConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     orchestrator: OrchestratorConfig = field(default_factory=OrchestratorConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
 
     @property
     def cursor_api_key(self) -> str:
@@ -179,5 +194,8 @@ def load_config(path: Path | None = None) -> AppConfig:
         audio=AudioConfig(**{**AudioConfig().__dict__, **data.get("audio", {})}),
         orchestrator=OrchestratorConfig(
             **{**OrchestratorConfig().__dict__, **data.get("orchestrator", {})}
+        ),
+        memory=MemoryConfig(
+            **{**MemoryConfig().__dict__, **data.get("memory", {})}
         ),
     )

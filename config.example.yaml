@@ -39,3 +39,15 @@ orchestrator:
   max_chunk_chars: 80
   skip_tool_messages: true
   keepalive_interval_sec: 300
+
+memory:
+  enabled: true
+  store_dir: null   # null → ~/.cursor-voice/memory/
+  max_episodes: 3
+  max_semantics: 5
+  max_context_chars: 600
+  consolidate_every_n_turns: 10
+  half_life_days: 7
+  decay_exponent: 1.1
+  forget_threshold: 0.05
+  retrieval_boost: 0.1

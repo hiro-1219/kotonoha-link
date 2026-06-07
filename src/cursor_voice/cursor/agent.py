@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 
 from cursor_sdk import Agent, Client, LocalAgentOptions
 
@@ -9,17 +9,28 @@ from cursor_voice.config import AppConfig
 from cursor_voice.cursor.bridge_fix import apply_windows_bridge_fix
 from cursor_voice.cursor.persona import build_bootstrap_prompt
 
+if TYPE_CHECKING:
+    from cursor_voice.memory.system import MemorySystem
+
 logger = logging.getLogger(__name__)
 
 
 class CursorAgentBridge:
     """Wrap Cursor SDK Agent for multi-turn conversation."""
 
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        memory: MemorySystem | None = None,
+        session_id: str | None = None,
+    ) -> None:
         self.config = config
         self.api_key = config.cursor_api_key
         self.cwd = str(config.workspace_path)
         self.model = config.cursor.model
+        self.memory = memory
+        self.session_id = session_id
         self._client: Client | None = None
         self._agent: Agent | None = None
 
@@ -63,8 +74,14 @@ class CursorAgentBridge:
     def send(self, text: str):
         if self._agent is None:
             raise RuntimeError("Agent not started. Call start() first.")
-        logger.info("Sending to Cursor Agent: %s", text[:120])
-        return self._agent.send(text)
+        payload = text
+        if self.memory is not None and self.memory.settings.enabled:
+            payload = self.memory.wrap_user_message(
+                text,
+                session_id=self.session_id,
+            )
+        logger.info("Sending to Cursor Agent: %s", payload[:120])
+        return self._agent.send(payload)
 
     def stream_text(self, run) -> Iterator[str]:
         if hasattr(run, "iter_text"):

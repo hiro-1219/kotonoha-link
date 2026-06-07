@@ -3,10 +3,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from uuid import uuid4
 
 from cursor_voice.audio.capture import PushToTalkCapture
 from cursor_voice.config import AppConfig
 from cursor_voice.cursor.agent import CursorAgentBridge
+from cursor_voice.memory.system import MemorySystem, memory_settings_from_config
 from cursor_voice.orchestrator.states import ConversationState
 from cursor_voice.stt.whisper import WhisperSTT
 from cursor_voice.tts.aivoice import AivoiceTTS
@@ -25,6 +27,10 @@ class ConversationOrchestrator:
         self._stop_event = threading.Event()
         self._barge_in_event = threading.Event()
         self._speaking = False
+        self._session_id = str(uuid4())
+        self._memory: MemorySystem | None = None
+        if config.memory.enabled:
+            self._memory = MemorySystem(memory_settings_from_config(config))
 
         self.tts = AivoiceTTS(
             editor_dir=config.aivoice_editor_dir,
@@ -34,13 +40,29 @@ class ConversationOrchestrator:
             master_control=config.tts.aivoice.master_control,
         )
         self.stt: WhisperSTT | None = None
-        self.agent = CursorAgentBridge(config)
+        self.agent = CursorAgentBridge(
+            config,
+            memory=self._memory,
+            session_id=self._session_id,
+        )
         self._ptt: PushToTalkCapture | None = None
         self._vad = None
         self._keepalive_thread: threading.Thread | None = None
 
     def run(self) -> None:
         self._stop_event.clear()
+        try:
+            self._run_inner()
+        finally:
+            if self._memory is not None:
+                try:
+                    created = self._memory.consolidate()
+                    logger.info("Memory consolidated (%d semantic updates)", created)
+                except Exception as exc:
+                    logger.warning("Memory consolidation failed: %s", exc)
+                self._memory.close()
+
+    def _run_inner(self) -> None:
         self._status("A.I.VOICE Editor に接続しています...")
         self.tts.connect()
         self._status(f"音声出力 OK（{self.config.tts.aivoice.voice_preset}）")
@@ -57,6 +79,8 @@ class ConversationOrchestrator:
         self.agent.start()
         if self.config.cursor.persona.enabled:
             self._status("音声会話ペルソナを適用しました")
+        if self._memory is not None:
+            self._status("会話記憶を有効にしました")
         self._status("Cursor Agent OK")
         self._start_keepalive()
 
@@ -173,9 +197,11 @@ class ConversationOrchestrator:
         chunker = TextChunker(max_chunk_chars=self.config.orchestrator.max_chunk_chars)
         spoken_any = False
         self._barge_in_event.clear()
+        assistant_parts: list[str] = []
 
         if self.config.orchestrator.stream_tts:
             for delta in self.agent.stream_text(run):
+                assistant_parts.append(delta)
                 if self._barge_in_event.is_set():
                     break
                 for chunk in chunker.add(delta):
@@ -194,10 +220,19 @@ class ConversationOrchestrator:
             if not full_text:
                 for delta in self.agent.stream_text(run):
                     full_text += delta
+            assistant_parts.append(full_text)
             for chunk in chunker.add(full_text):
                 spoken_any = self._speak_chunk(chunk)
             for chunk in chunker.flush():
                 spoken_any = self._speak_chunk(chunk)
+
+        assistant_text = "".join(assistant_parts).strip()
+        if self._memory is not None and assistant_text:
+            self._memory.record_turn(
+                session_id=self._session_id,
+                user_text=user_text,
+                assistant_text=assistant_text,
+            )
 
         if not spoken_any and not self._barge_in_event.is_set():
             self._speak_safe("応答がありませんでした。")

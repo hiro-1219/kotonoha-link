@@ -7,6 +7,8 @@ from pathlib import Path
 
 from cursor_voice.config import get_cursor_api_key, load_config
 from cursor_voice.cursor.agent import CursorAgentBridge
+from cursor_voice.memory.store import default_memory_dir, resolve_store_path
+from cursor_voice.memory.system import MemorySystem, memory_settings_from_config
 from cursor_voice.orchestrator.loop import ConversationOrchestrator
 from cursor_voice.stt.whisper import WhisperSTT
 from cursor_voice.tts.aivoice import AivoiceError, AivoiceTTS
@@ -114,6 +116,29 @@ def cmd_doctor(config_path: Path | None) -> int:
         else "",
     )
 
+    memory_dir = (
+        Path(config.memory.store_dir)
+        if config.memory.store_dir
+        else default_memory_dir()
+    )
+    try:
+        memory_dir.mkdir(parents=True, exist_ok=True)
+        test_file = memory_dir / ".write_test"
+        test_file.write_text("ok", encoding="utf-8")
+        test_file.unlink()
+        db_path = resolve_store_path(
+            Path(config.memory.store_dir) if config.memory.store_dir else None
+        )
+        check(
+            "Memory store",
+            True,
+            f"{db_path.parent} (enabled)"
+            if config.memory.enabled
+            else "disabled in config",
+        )
+    except OSError as exc:
+        check("Memory store", False, str(exc))
+
     return 0 if ok else 1
 
 
@@ -183,6 +208,51 @@ def cmd_test(config_path: Path | None, *, with_agent: bool) -> int:
     return 0
 
 
+def cmd_memory_list(config_path: Path | None) -> int:
+    config = load_config(config_path)
+    if not config.memory.enabled:
+        print("Memory is disabled in config.")
+        return 1
+    settings = memory_settings_from_config(config)
+    system = MemorySystem(settings)
+    try:
+        episodes = system.list_episodes()
+        semantics = system.list_semantic()
+        print(f"Memory store: {system.db_path}")
+        print(f"Episodes: {len(episodes)}")
+        for episode in episodes[:20]:
+            ts = episode.timestamp.strftime("%Y-%m-%d %H:%M")
+            print(f"  [{ts}] {episode.user_text[:60]}")
+        if len(episodes) > 20:
+            print(f"  ... and {len(episodes) - 20} more")
+        print(f"Semantic memories: {len(semantics)}")
+        for memory in semantics[:20]:
+            print(f"  ({memory.category}) {memory.content}")
+        if len(semantics) > 20:
+            print(f"  ... and {len(semantics) - 20} more")
+    finally:
+        system.close()
+    return 0
+
+
+def cmd_memory_forget(config_path: Path | None, *, forget_all: bool) -> int:
+    config = load_config(config_path)
+    if not config.memory.enabled:
+        print("Memory is disabled in config.")
+        return 1
+    if not forget_all:
+        print("Use --all to erase all stored memories.")
+        return 1
+    settings = memory_settings_from_config(config)
+    system = MemorySystem(settings)
+    try:
+        system.forget_all()
+        print(f"Cleared memory store: {system.db_path}")
+    finally:
+        system.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     from cursor_voice.config import bootstrap_env
 
@@ -206,7 +276,24 @@ def main(argv: list[str] | None = None) -> None:
         help="Also test Cursor Agent (slower, uses API)",
     )
 
+    memory_parser = sub.add_parser("memory", help="Inspect or manage conversation memory")
+    memory_sub = memory_parser.add_subparsers(dest="memory_command", required=True)
+    memory_sub.add_parser("list", help="List stored episodic and semantic memories")
+    forget_parser = memory_sub.add_parser("forget", help="Erase stored memories")
+    forget_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Delete all memories",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "memory":
+        if args.memory_command == "list":
+            sys.exit(cmd_memory_list(args.config))
+        if args.memory_command == "forget":
+            sys.exit(cmd_memory_forget(args.config, forget_all=args.all))
+        sys.exit(1)
 
     commands = {
         "start": cmd_start,
