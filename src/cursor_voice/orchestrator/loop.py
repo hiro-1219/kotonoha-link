@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+from cursor_voice.audio.capture import PushToTalkCapture
+from cursor_voice.config import AppConfig
+from cursor_voice.cursor.agent import CursorAgentBridge
+from cursor_voice.orchestrator.states import ConversationState
+from cursor_voice.stt.whisper import WhisperSTT
+from cursor_voice.tts.aivoice import AivoiceTTS
+from cursor_voice.tts.chunker import TextChunker
+from cursor_voice.tts.sanitizer import sanitize_for_tts
+
+logger = logging.getLogger(__name__)
+
+EXIT_PHRASES = ("終了", "ストップ", "stop", "exit", "quit")
+
+
+class ConversationOrchestrator:
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+        self.state = ConversationState.IDLE
+        self._stop_event = threading.Event()
+        self._barge_in_event = threading.Event()
+        self._speaking = False
+
+        self.tts = AivoiceTTS(
+            editor_dir=config.aivoice_editor_dir,
+            voice_preset=config.tts.aivoice.voice_preset,
+            host_name=config.tts.aivoice.host_name,
+            auto_start_host=config.tts.aivoice.auto_start_host,
+            master_control=config.tts.aivoice.master_control,
+        )
+        self.stt: WhisperSTT | None = None
+        self.agent = CursorAgentBridge(config)
+        self._ptt: PushToTalkCapture | None = None
+        self._vad = None
+        self._keepalive_thread: threading.Thread | None = None
+
+    def run(self) -> None:
+        self._stop_event.clear()
+        self._status("A.I.VOICE Editor に接続しています...")
+        self.tts.connect()
+        self._status(f"音声出力 OK（{self.config.tts.aivoice.voice_preset}）")
+
+        self._status("音声認識モデルを読み込んでいます...（初回は1〜2分かかることがあります）")
+        self.stt = WhisperSTT(
+            model_size=self.config.stt.model_size,
+            device=self.config.stt.device,
+            language=self.config.stt.language,
+        )
+        self._status("音声認識 OK")
+
+        self._status("Cursor Agent を起動しています...")
+        self.agent.start()
+        if self.config.cursor.persona.enabled:
+            self._status("音声会話ペルソナを適用しました")
+        self._status("Cursor Agent OK")
+        self._start_keepalive()
+
+        if self.config.audio.input_mode == "vad":
+            self._run_vad_mode()
+        else:
+            self._run_ptt_mode()
+
+        self._stop_keepalive()
+        self.agent.close()
+        self.tts.disconnect()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self.tts.stop()
+        if self._ptt:
+            self._ptt.stop_listener()
+        if self._vad:
+            self._vad.stop()
+
+    def _run_ptt_mode(self) -> None:
+        self._ptt = PushToTalkCapture(
+            hotkey=self.config.audio.hotkey,
+            sample_rate=self.config.audio.sample_rate,
+            on_state_change=self._on_listen_state_change,
+        )
+        self._ptt.start_listener()
+        self._set_state(ConversationState.LISTENING)
+        hotkey = self.config.audio.hotkey.upper()
+        print()
+        print("=" * 50)
+        print("  準備完了 — 会話を開始できます")
+        print("=" * 50)
+        print(f"  1. {hotkey} キーを押しながら話す")
+        print(f"  2. キーを離すと認識 → Cursor が応答 → 読み上げ")
+        print("  終了: Ctrl+C または「終了」と話す")
+        print("=" * 50)
+        print()
+        self.tts.speak("準備ができました。キーを押しながら話しかけてください。")
+
+        try:
+            while not self._stop_event.is_set():
+                self._maybe_keepalive()
+                audio = self._ptt.wait_for_recording(self._stop_event)
+                if audio is None:
+                    continue
+                if not self._handle_user_audio(audio):
+                    break
+        finally:
+            self._ptt.stop_listener()
+
+    def _run_vad_mode(self) -> None:
+        from cursor_voice.audio.vad import VadCapture
+
+        self._vad = VadCapture(
+            sample_rate=self.config.audio.sample_rate,
+            silence_ms=self.config.audio.vad_silence_ms,
+            on_state_change=self._on_listen_state_change,
+        )
+        self._set_state(ConversationState.LISTENING)
+        print("VAD mode ready. Speak naturally. Ctrl+C to exit.")
+
+        try:
+            while not self._stop_event.is_set():
+                self._maybe_keepalive()
+                if self._speaking:
+                    utterance = self._vad.wait_for_utterance(timeout=0.2)
+                    if utterance is not None and utterance.size > 0:
+                        logger.info("Barge-in detected")
+                        self.tts.stop()
+                        self._barge_in_event.set()
+                        self._speaking = False
+                    continue
+
+                utterance = self._vad.wait_for_utterance(timeout=0.5)
+                if utterance is None:
+                    continue
+                if not self._handle_user_audio(utterance):
+                    break
+                self._vad.start()
+        finally:
+            self._vad.stop()
+
+    def _handle_user_audio(self, audio) -> bool:
+        self._set_state(ConversationState.PROCESSING_STT)
+        assert self.stt is not None
+        text = self.stt.transcribe(audio, self.config.audio.sample_rate)
+        if not text:
+            self._status("聞き取れませんでした")
+            self._speak_safe("聞き取れませんでした。")
+            self._set_state(ConversationState.LISTENING)
+            return True
+
+        self._status(f"あなた: {text}")
+
+        if self._is_exit_phrase(text):
+            self._speak_safe("会話を終了します。")
+            return False
+
+        self._set_state(ConversationState.WAITING_AGENT)
+        self._status("Cursor Agent が考えています...")
+        try:
+            self._process_agent_turn(text)
+        except Exception as exc:
+            logger.exception("Agent error")
+            self._status(f"エラー: {exc}")
+            self._speak_safe(f"エラーが発生しました。{exc}")
+        self._set_state(ConversationState.LISTENING)
+        self._status(f"{self.config.audio.hotkey.upper()} を押して次の発話")
+        return True
+
+    def _process_agent_turn(self, user_text: str) -> None:
+        run = self.agent.send(user_text)
+        chunker = TextChunker(max_chunk_chars=self.config.orchestrator.max_chunk_chars)
+        spoken_any = False
+        self._barge_in_event.clear()
+
+        if self.config.orchestrator.stream_tts:
+            for delta in self.agent.stream_text(run):
+                if self._barge_in_event.is_set():
+                    break
+                for chunk in chunker.add(delta):
+                    spoken_any = self._speak_chunk(chunk)
+                    if self._barge_in_event.is_set():
+                        break
+            for chunk in chunker.flush():
+                if self._barge_in_event.is_set():
+                    break
+                spoken_any = self._speak_chunk(chunk)
+        else:
+            result = self.agent.wait(run)
+            if result.status == "error":
+                raise RuntimeError(f"Agent run failed: {result.id}")
+            full_text = run.text() if hasattr(run, "text") else ""
+            if not full_text:
+                for delta in self.agent.stream_text(run):
+                    full_text += delta
+            for chunk in chunker.add(full_text):
+                spoken_any = self._speak_chunk(chunk)
+            for chunk in chunker.flush():
+                spoken_any = self._speak_chunk(chunk)
+
+        if not spoken_any and not self._barge_in_event.is_set():
+            self._speak_safe("応答がありませんでした。")
+
+    def _speak_chunk(self, chunk: str) -> bool:
+        cleaned = sanitize_for_tts(chunk)
+        if not cleaned:
+            return False
+        self._set_state(ConversationState.SPEAKING)
+        self._speaking = True
+        preview = cleaned if len(cleaned) <= 60 else cleaned[:60] + "..."
+        self._status(f"読み上げ: {preview}")
+        try:
+            self.tts.speak(cleaned)
+        finally:
+            self._speaking = False
+        return True
+
+    def _speak_safe(self, text: str) -> None:
+        try:
+            self.tts.speak(text)
+        except Exception as exc:
+            logger.error("TTS failed: %s", exc)
+            print(text)
+
+    def _is_exit_phrase(self, text: str) -> bool:
+        lowered = text.lower().strip()
+        return any(phrase in lowered for phrase in EXIT_PHRASES)
+
+    def _set_state(self, state: ConversationState) -> None:
+        self.state = state
+        logger.debug("State -> %s", state.name)
+
+    def _on_listen_state_change(self, listening: bool) -> None:
+        if listening:
+            self._set_state(ConversationState.LISTENING)
+            self._status(f"{self.config.audio.hotkey.upper()} 録音中...（離すと送信）")
+        else:
+            self._status("認識中...")
+
+    def _start_keepalive(self) -> None:
+        interval = self.config.orchestrator.keepalive_interval_sec
+        if interval <= 0:
+            return
+
+        def loop() -> None:
+            while not self._stop_event.is_set():
+                time.sleep(interval)
+                if self._stop_event.is_set():
+                    break
+                try:
+                    self.tts.keepalive()
+                except Exception as exc:
+                    logger.warning("Keepalive failed: %s", exc)
+
+        self._keepalive_thread = threading.Thread(target=loop, daemon=True)
+        self._keepalive_thread.start()
+
+    def _stop_keepalive(self) -> None:
+        if self._keepalive_thread:
+            self._keepalive_thread.join(timeout=1)
+            self._keepalive_thread = None
+
+    def _maybe_keepalive(self) -> None:
+        interval = self.config.orchestrator.keepalive_interval_sec
+        if interval <= 0:
+            return
+        if self.tts.seconds_since_activity() >= interval:
+            try:
+                self.tts.keepalive()
+            except Exception as exc:
+                logger.warning("Keepalive failed: %s", exc)
+
+    @staticmethod
+    def _status(message: str) -> None:
+        print(f">> {message}", flush=True)

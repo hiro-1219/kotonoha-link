@@ -1,0 +1,41 @@
+cursor:
+  model: "composer-2.5"
+  workspace: "."
+  setting_sources:
+    - project
+  persona:
+    enabled: true
+    akane_file: "prompts/voice_persona_akane.md"
+    aoi_file: "prompts/voice_persona_aoi.md"
+    max_spoken_chars: 120
+
+stt:
+  engine: "faster-whisper"
+  model_size: "small"
+  device: "auto"
+  language: "ja"
+
+tts:
+  engine: "aivoice"
+  aivoice:
+    editor_dir: "C:\\Program Files\\AI\\AIVoice\\AIVoiceEditor"
+    host_name: null
+    voice_preset: "琴葉 茜"
+    auto_start_host: true
+    master_control:
+      Volume: 1.0
+      Speed: 1.0
+      Pitch: 1.0
+      PitchRange: 1.0
+
+audio:
+  input_mode: "push_to_talk"
+  hotkey: "f9"
+  sample_rate: 16000
+  vad_silence_ms: 800
+
+orchestrator:
+  stream_tts: true
+  max_chunk_chars: 80
+  skip_tool_messages: true
+  keepalive_interval_sec: 300
