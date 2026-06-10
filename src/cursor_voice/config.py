@@ -48,11 +48,33 @@ class PersonaConfig:
 
 
 @dataclass
+class DualAgentConfig:
+    enabled: bool = False
+    filler_enabled: bool = True
+    thinking_max_chars: int = 4000
+
+
+@dataclass
+class ThinkingAgentConfig:
+    model: str = "composer-2.5"
+    setting_sources: list[str] = field(default_factory=lambda: ["project"])
+
+
+@dataclass
+class WorldModelAgentConfig:
+    model: str = "composer-2.5"
+    setting_sources: list[str] = field(default_factory=list)
+
+
+@dataclass
 class CursorConfig:
     model: str = "composer-2.5"
     workspace: str = "."
     setting_sources: list[str] = field(default_factory=lambda: ["project"])
     persona: PersonaConfig = field(default_factory=PersonaConfig)
+    dual_agent: DualAgentConfig = field(default_factory=DualAgentConfig)
+    thinking: ThinkingAgentConfig = field(default_factory=ThinkingAgentConfig)
+    world_model: WorldModelAgentConfig = field(default_factory=WorldModelAgentConfig)
 
 
 @dataclass
@@ -165,7 +187,14 @@ def load_config(path: Path | None = None) -> AppConfig:
 
     cursor_data = data.get("cursor", {})
     persona_data = cursor_data.get("persona", {})
-    cursor_fields = {k: v for k, v in cursor_data.items() if k != "persona"}
+    nested_keys = {"persona", "dual_agent", "thinking", "world_model"}
+    cursor_fields = {k: v for k, v in cursor_data.items() if k not in nested_keys}
+    thinking_data = cursor_data.get("thinking", {})
+    if "model" in cursor_data and "model" not in thinking_data:
+        thinking_data = {**thinking_data, "model": cursor_data["model"]}
+    world_model_data = cursor_data.get("world_model", {})
+    if "model" in cursor_data and "model" not in world_model_data:
+        world_model_data = {**world_model_data, "model": cursor_data["model"]}
 
     return AppConfig(
         cursor=CursorConfig(
@@ -173,12 +202,21 @@ def load_config(path: Path | None = None) -> AppConfig:
                 **{
                     k: v
                     for k, v in CursorConfig().__dict__.items()
-                    if k != "persona"
+                    if k not in nested_keys
                 },
                 **cursor_fields,
             },
             persona=PersonaConfig(
                 **{**PersonaConfig().__dict__, **persona_data}
+            ),
+            dual_agent=DualAgentConfig(
+                **{**DualAgentConfig().__dict__, **cursor_data.get("dual_agent", {})}
+            ),
+            thinking=ThinkingAgentConfig(
+                **{**ThinkingAgentConfig().__dict__, **thinking_data}
+            ),
+            world_model=WorldModelAgentConfig(
+                **{**WorldModelAgentConfig().__dict__, **world_model_data}
             ),
         ),
         stt=SttConfig(**{**SttConfig().__dict__, **data.get("stt", {})}),

@@ -8,6 +8,7 @@ from uuid import uuid4
 from cursor_voice.audio.capture import PushToTalkCapture
 from cursor_voice.config import AppConfig
 from cursor_voice.cursor.agent import CursorAgentBridge
+from cursor_voice.cursor.dual_agent import DualAgentPipeline
 from cursor_voice.memory.system import MemorySystem, memory_settings_from_config
 from cursor_voice.orchestrator.states import ConversationState
 from cursor_voice.stt.whisper import WhisperSTT
@@ -40,9 +41,10 @@ class ConversationOrchestrator:
             master_control=config.tts.aivoice.master_control,
         )
         self.stt: WhisperSTT | None = None
+        self._dual_agent: DualAgentPipeline | None = None
         self.agent = CursorAgentBridge(
             config,
-            memory=self._memory,
+            memory=self._memory if not config.cursor.dual_agent.enabled else None,
             session_id=self._session_id,
         )
         self._ptt: PushToTalkCapture | None = None
@@ -76,9 +78,20 @@ class ConversationOrchestrator:
         self._status("音声認識 OK")
 
         self._status("Cursor Agent を起動しています...")
-        self.agent.start()
-        if self.config.cursor.persona.enabled:
-            self._status("音声会話ペルソナを適用しました")
+        if self.config.cursor.dual_agent.enabled:
+            self._dual_agent = DualAgentPipeline(
+                self.config,
+                memory=self._memory,
+                session_id=self._session_id,
+            )
+            self._dual_agent.start()
+            self._status("Thinking / World Model Agent を起動しました")
+            if self.config.cursor.persona.enabled:
+                self._status("世界モデル（琴葉ペルソナ）を適用しました")
+        else:
+            self.agent.start()
+            if self.config.cursor.persona.enabled:
+                self._status("音声会話ペルソナを適用しました")
         if self._memory is not None:
             self._status("会話記憶を有効にしました")
         self._status("Cursor Agent OK")
@@ -90,7 +103,10 @@ class ConversationOrchestrator:
             self._run_ptt_mode()
 
         self._stop_keepalive()
-        self.agent.close()
+        if self._dual_agent is not None:
+            self._dual_agent.close()
+        else:
+            self.agent.close()
         self.tts.disconnect()
 
     def stop(self) -> None:
@@ -193,6 +209,48 @@ class ConversationOrchestrator:
         return True
 
     def _process_agent_turn(self, user_text: str) -> None:
+        if self._dual_agent is not None:
+            self._process_dual_agent_turn(user_text)
+            return
+        self._process_single_agent_turn(user_text)
+
+    def _process_dual_agent_turn(self, user_text: str) -> None:
+        assert self._dual_agent is not None
+        chunker = TextChunker(max_chunk_chars=self.config.orchestrator.max_chunk_chars)
+        spoken_any = False
+        self._barge_in_event.clear()
+
+        def on_filler(text: str) -> None:
+            self._status(f"相づち: {text}")
+            self._speak_safe(text)
+
+        def on_delta(delta: str) -> None:
+            nonlocal spoken_any
+            if self._barge_in_event.is_set():
+                return
+            for chunk in chunker.add(delta):
+                spoken_any = self._speak_chunk(chunk) or spoken_any
+                if self._barge_in_event.is_set():
+                    break
+
+        self._status("状況を解釈しています...")
+        result = self._dual_agent.process_turn(
+            user_text,
+            on_filler=on_filler,
+            on_text_delta=on_delta,
+        )
+
+        if not self._barge_in_event.is_set():
+            for chunk in chunker.flush():
+                spoken_any = self._speak_chunk(chunk) or spoken_any
+
+        if result.needs_thinking and result.thinking_text:
+            self._status("Thinking 完了 → 発話生成")
+
+        if not spoken_any and not self._barge_in_event.is_set():
+            self._speak_safe("応答がありませんでした。")
+
+    def _process_single_agent_turn(self, user_text: str) -> None:
         run = self.agent.send(user_text)
         chunker = TextChunker(max_chunk_chars=self.config.orchestrator.max_chunk_chars)
         spoken_any = False

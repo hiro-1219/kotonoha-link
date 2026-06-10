@@ -3,6 +3,17 @@ cursor:
   workspace: "."
   setting_sources:
     - project
+  dual_agent:
+    enabled: true
+    filler_enabled: true
+    thinking_max_chars: 4000
+  thinking:
+    model: "composer-2.5"
+    setting_sources:
+      - project
+  world_model:
+    model: "composer-2.5"
+    setting_sources: []
   persona:
     enabled: true
     akane_file: "prompts/voice_persona_akane.md"

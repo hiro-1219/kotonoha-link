@@ -99,7 +99,7 @@ Complementary Learning Systems (CLS) に着想した **二重記憶** で、会�
 | 意味記憶（新皮質型） | 統合された gist | 「ユーザーはコーヒーが好き」 |
 
 - **保存場所**: `%USERPROFILE%\.cursor-voice\memory\memory.db`（プロジェクト外・全プロジェクト共通）
-- **想起**: 各発話前に関連記憶を検索し Agent へ注入（同一セッションの直近ターンは除外）
+- **想起**: dual モードでは World Model Agent が記憶を参照（単一 Agent モードでは Agent へ直接注入）
 - **統合**: セッション終了時、および N ターンごとにエピソード → 意味記憶へ consolidation
 - **忘却**: べき乗則による strength 減衰 + 低 strength の枝刈り
 
@@ -121,13 +121,47 @@ uv run cursor-voice memory list
 uv run cursor-voice memory forget --all
 ```
 
+## Thinking / World Model 二体構成（dual agent）
+
+会話の破綻を防ぐため、**Thinking Agent**（推論・ツール）と **World Model Agent**（記憶・状況理解・琴葉口調の発話）を分離できます。
+
+| 系 | Agent | 役割 |
+|----|-------|------|
+| 実行・推論 | Thinking Agent | コード操作・調査。ユーザー向け文面は作らない |
+| 世界モデル + 発話 | World Model Agent | 記憶想起・状況解釈・Thinking への課題提示・発話 |
+| 長期記憶 | MemorySystem | World Model が読み書き |
+
+1 ターンの流れ: **解釈** → （必要なら filler 相づち + **Thinking**）→ **発話** → 記憶保存
+
+```yaml
+cursor:
+  dual_agent:
+    enabled: true
+    filler_enabled: true      # 待ち時間に琴葉の相づち
+    thinking_max_chars: 4000
+  thinking:
+    model: "composer-2.5"
+    setting_sources: [project]
+  world_model:
+    model: "composer-2.5"
+    setting_sources: []       # ツールは Thinking のみ
+```
+
+`dual_agent.enabled: false` で従来の単一 Agent モードに戻せます。dual モードは API 呼び出しが 1 ターン最大 3 回（解釈・Thinking・発話）になります。
+
 ## アーキテクチャ
 
 ```
-マイク → faster-whisper → [記憶想起] → Cursor SDK Agent → A.I.VOICE Editor → スピーカー
+マイク → faster-whisper → World Model（記憶想起・解釈）
+                              ↓
+                         Thinking Agent（必要時）
+                              ↓
+                         World Model（発話）→ A.I.VOICE → スピーカー
                               ↑
                     ~/.cursor-voice/memory/
 ```
+
+（`dual_agent.enabled: false` 時は単一 Agent にフォールバック）
 
 - TTS は A.I.VOICE Editor の `Play()` で再生（VOICEVOX 不要）
 - Agent 応答はストリーミングでチャンク分割し、順次読み上げ

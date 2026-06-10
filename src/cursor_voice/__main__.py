@@ -178,30 +178,64 @@ def cmd_test(config_path: Path | None, *, with_agent: bool) -> int:
 
     print()
     print("[2/2] Cursor Agent 接続テスト")
-    agent = CursorAgentBridge(config)
-    try:
-        agent.start()
-        prompt = "一言だけ「接続できました」と日本語で返してください。"
-        print(f"  送信: {prompt}")
-        run = agent.send(prompt)
-        reply_parts: list[str] = []
-        for part in agent.stream_text(run):
-            reply_parts.append(part)
-            print(part, end="", flush=True)
-        print()
-        result = agent.wait(run)
-        if result.status == "error":
-            print(f"  [FAIL] Agent run error: {result.id}")
+    if config.cursor.dual_agent.enabled:
+        from cursor_voice.cursor.dual_agent import DualAgentPipeline
+
+        pipeline = DualAgentPipeline(
+            config,
+            memory=None,
+            session_id="test-session",
+        )
+        try:
+            pipeline.start()
+            prompt = "一言だけ「接続できました」と日本語で返してください。"
+            print(f"  送信（World Model 解釈）: {prompt}")
+            deltas: list[str] = []
+
+            def on_delta(d: str) -> None:
+                deltas.append(d)
+                print(d, end="", flush=True)
+
+            result = pipeline.process_turn(
+                prompt,
+                on_filler=None,
+                on_text_delta=on_delta,
+            )
+            print()
+            if result.spoken_text:
+                print("  [OK] Dual Agent（World Model）は応答しました")
+            else:
+                print("  [WARN] 応答テキストが空でした")
+        except Exception as exc:
+            print(f"  [FAIL] {exc}")
             return 1
-        if reply_parts:
-            print("  [OK] Cursor Agent は応答しました")
-        else:
-            print("  [WARN] 応答テキストが空でした")
-    except Exception as exc:
-        print(f"  [FAIL] {exc}")
-        return 1
-    finally:
-        agent.close()
+        finally:
+            pipeline.close()
+    else:
+        agent = CursorAgentBridge(config)
+        try:
+            agent.start()
+            prompt = "一言だけ「接続できました」と日本語で返してください。"
+            print(f"  送信: {prompt}")
+            run = agent.send(prompt)
+            reply_parts: list[str] = []
+            for part in agent.stream_text(run):
+                reply_parts.append(part)
+                print(part, end="", flush=True)
+            print()
+            result = agent.wait(run)
+            if result.status == "error":
+                print(f"  [FAIL] Agent run error: {result.id}")
+                return 1
+            if reply_parts:
+                print("  [OK] Cursor Agent は応答しました")
+            else:
+                print("  [WARN] 応答テキストが空でした")
+        except Exception as exc:
+            print(f"  [FAIL] {exc}")
+            return 1
+        finally:
+            agent.close()
 
     print()
     print("=== すべて OK — uv run cursor-voice start で会話を開始できます ===")
