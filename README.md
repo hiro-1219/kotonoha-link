@@ -5,7 +5,7 @@ Cursor SDK Agent と音声で会話する CLI ツールです。マイク入力�
 ## 前提条件
 
 - Windows（A.I.VOICE Editor API 利用）
-- [A.I.VOICE](https://aivoice.jp/) + A.I.VOICE Editor（本 PC にインストール済み想定）
+- [A.I.VOICE](https://aivoice.jp/) + A.I.VOICE Editor（事前にインストール）
 - [Cursor API Key](https://cursor.com/settings)
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) 推奨
@@ -149,16 +149,79 @@ cursor:
 
 `dual_agent.enabled: false` で従来の単一 Agent モードに戻せます。dual モードは API 呼び出しが 1 ターン最大 3 回（解釈・Thinking・発話）になります。
 
+## 視覚知覚（Gemma 4 / Ollama）
+
+USB カメラの画像を **Ollama 上の Gemma 4** で日本語説明し、World Model の解釈・発話プロンプトにテキストとして注入します。Thinking Agent には画像は渡しません。
+
+### セットアップ
+
+```bash
+# Ollama をインストール後
+ollama pull gemma4:e4b
+
+uv sync --extra perception
+```
+
+`config.yaml` に `perception` セクションを追加（`config.example.yaml` 参照）:
+
+```yaml
+perception:
+  enabled: true
+  backend: ollama
+  ollama:
+    host: http://127.0.0.1:11434
+    model: gemma4:e4b
+  trigger: on_demand   # キーワード（見て/カメラ/画面 等）で撮影
+  camera:
+    enabled: true
+    device_index: 0
+```
+
+### 確認コマンド
+
+```bash
+uv run cursor-voice doctor              # Ollama・モデル・カメラ
+uv run cursor-voice perception test-camera  # 1 フレーム撮影 + Gemma 説明
+uv run cursor-voice perception serve      # HTTP API のみ起動（開発用）
+```
+
+`start` 後、「カメラ見て何が写ってる？」のように発話すると、そのターンで撮影・解析し、琴葉が視覚要約を踏まえて答えます。
+
+### トリガー
+
+| モード | 動作 |
+|--------|------|
+| `on_demand`（デフォルト） | 「見て」「カメラ」等のキーワードでそのターンだけ解析 |
+| `every_turn` | 毎ターン自動（重い） |
+| `hotkey` | F10 等のホットキー押下後、次の発話で最新フレームを使用 |
+
+### 将来: スマホクライアント API
+
+`perception.server.enabled: true` または `perception serve` で FastAPI を起動できます。
+
+| エンドポイント | 用途 |
+|---------------|------|
+| `POST /v1/perception/frames` | JPEG アップロード → バッファ格納（任意で即 analyze） |
+| `GET /v1/perception/snapshots/latest` | 最新 PerceptionSnapshot |
+| `POST /v1/perception/analyze` | バッファ内フレームを手動解析 |
+
+スナップショットはプロセス内のメモリに保持されます。稼働中のサーバーの最新結果は `GET /v1/perception/snapshots/latest` で取得してください。`perception snap` は別プロセスの結果を参照できません。
+
+他の端末から接続する場合は `perception.server.api_key` を個人用の `config.yaml` に設定し、リクエストの `Authorization: Bearer <APIキー>` ヘッダーに指定してください。
+
 ## アーキテクチャ
 
 ```
 マイク → faster-whisper → World Model（記憶想起・解釈）
+                              ↑
+                    Gemma 4 視覚要約（Ollama）
                               ↓
                          Thinking Agent（必要時）
                               ↓
                          World Model（発話）→ A.I.VOICE → スピーカー
                               ↑
                     ~/.cursor-voice/memory/
+         USB カメラ ──→ PerceptionHub ──→ Ollama gemma4:e4b
 ```
 
 （`dual_agent.enabled: false` 時は単一 Agent にフォールバック）
@@ -176,6 +239,19 @@ cursor:
 | マイクが使えない | Windows 設定 → プライバシー → マイクを許可 |
 | Cursor Agent `WinError 10038` | 最新版で Windows 向けパッチ済み。`uv sync` 後に `cursor-voice test --agent` を再実行 |
 | 10 分で切断 | `orchestrator.keepalive_interval_sec` で自動再接続（デフォルト 300 秒） |
+| 視覚が効かない | `ollama pull gemma4:e4b`、`perception.enabled: true`、`doctor` で Ollama/カメラ確認 |
+| Gemma が遅い | CPU では 1 解析 10〜60 秒。`trigger: on_demand` 推奨 |
+
+## 開発・テスト
+
+```powershell
+uv sync --extra dev --extra perception
+uv run pytest -m "not integration and not perception_integration"
+```
+
+通常のテストはカメラやOllama、Cursor APIへ接続せずに実行できます。A.I.VOICE Editorを使う結合テストは、Editorを起動した状態で `uv run pytest -m integration` を実行してください。
+
+`.env`、`config.yaml`、仮想環境、キャッシュ、ログはGit管理対象外です。共有する設定は `.env.example` と `config.example.yaml` に記載し、実際のAPIキーは含めないでください。
 
 ## ライセンス
 

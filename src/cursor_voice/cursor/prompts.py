@@ -67,15 +67,23 @@ def build_thinking_bootstrap() -> str:
 """
 
 
-def build_interpret_prompt(user_text: str, memory_context: str) -> str:
+def build_interpret_prompt(
+    user_text: str,
+    memory_context: str,
+    perception_context: str = "",
+) -> str:
     memory_block = memory_context if memory_context else "（関連する記憶なし）"
+    vision_block = perception_context if perception_context else "（視覚情報なし）"
     return f"""\
 [解釈フェーズ — ユーザーには読み上げない]
 
-ユーザーの発話を状況・記憶と合わせて解釈し、Thinking Agent が必要か判断してください。
+ユーザーの発話を状況・記憶・視覚情報と合わせて解釈し、Thinking Agent が必要か判断してください。
 
 ## 記憶
 {memory_block}
+
+## 現在の視覚情報（カメラ/Gemma 4 による説明）
+{vision_block}
 
 ## ユーザー発話
 {user_text}
@@ -92,6 +100,9 @@ def build_interpret_prompt(user_text: str, memory_context: str) -> str:
 
 - コード・ファイル・プロジェクト・調査・実装・バグ修正 → needs_thinking: true
 - 挨拶・感謝・単純な雑談・覚えているか確認 → needs_thinking: false, direct_reply を書く
+- 「見て」「何が見える」等 → 視覚情報を direct_reply または thinking_brief に反映
+- 視覚情報とユーザー発話が矛盾する場合はユーザー発話を優先
+- 視覚情報だけで足りる場合は needs_thinking: false も可
 """
 
 
@@ -103,8 +114,10 @@ def build_speak_prompt(
     memory_context: str,
     voice_preset: str,
     max_spoken_chars: int,
+    perception_context: str = "",
 ) -> str:
     memory_block = memory_context if memory_context else "（関連する記憶なし）"
+    vision_block = perception_context if perception_context else "（視覚情報なし）"
     if findings:
         internal = f"""## Thinking Agent の結果
 {findings}"""
@@ -119,6 +132,9 @@ def build_speak_prompt(
 
 ## 記憶
 {memory_block}
+
+## 現在の視覚情報（カメラ/Gemma 4 による説明）
+{vision_block}
 
 ## ユーザー発話
 {user_text}

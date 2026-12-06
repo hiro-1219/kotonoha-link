@@ -20,6 +20,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+perception = [
+    "opencv-python-headless",
+    "httpx",
+    "pillow",
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+]
 
 [project.scripts]
 cursor-voice = "cursor_voice.__main__:main"
@@ -38,4 +46,5 @@ packages = ["src/cursor_voice"]
 testpaths = ["tests"]
 markers = [
     "integration: tests that require A.I.VOICE Editor running",
+    "perception_integration: tests that require Ollama and/or USB camera",
 ]

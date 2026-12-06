@@ -10,6 +10,7 @@ from cursor_voice.config import AppConfig
 from cursor_voice.cursor.agent import CursorAgentBridge
 from cursor_voice.cursor.dual_agent import DualAgentPipeline
 from cursor_voice.memory.system import MemorySystem, memory_settings_from_config
+from cursor_voice.perception.hub import PerceptionHub, create_hub
 from cursor_voice.orchestrator.states import ConversationState
 from cursor_voice.stt.whisper import WhisperSTT
 from cursor_voice.tts.aivoice import AivoiceTTS
@@ -50,6 +51,16 @@ class ConversationOrchestrator:
         self._ptt: PushToTalkCapture | None = None
         self._vad = None
         self._keepalive_thread: threading.Thread | None = None
+        self._perception: PerceptionHub | None = create_hub(config)
+        self._perception_hotkey_listener = None
+
+    def _wrap_with_perception(self, user_text: str, perception_ctx: str) -> str:
+        if not perception_ctx:
+            return user_text
+        return (
+            f"[視覚情報 — 参考。ユーザーには直接言及しない]\n{perception_ctx}\n\n"
+            f"---\n\n{user_text}"
+        )
 
     def run(self) -> None:
         self._stop_event.clear()
@@ -94,6 +105,16 @@ class ConversationOrchestrator:
                 self._status("音声会話ペルソナを適用しました")
         if self._memory is not None:
             self._status("会話記憶を有効にしました")
+        if self._perception is not None:
+            self._status("視覚知覚（Gemma 4）を有効にしました")
+            if self.config.perception.server.enabled:
+                from cursor_voice.perception.server import start_perception_server_thread
+
+                start_perception_server_thread(self._perception)
+                port = self.config.perception.server.port
+                self._status(f"Perception API :{port} で待受中")
+            if self.config.perception.trigger == "hotkey":
+                self._start_perception_hotkey_listener()
         self._status("Cursor Agent OK")
         self._start_keepalive()
 
@@ -103,6 +124,7 @@ class ConversationOrchestrator:
             self._run_ptt_mode()
 
         self._stop_keepalive()
+        self._stop_perception_hotkey_listener()
         if self._dual_agent is not None:
             self._dual_agent.close()
         else:
@@ -199,7 +221,8 @@ class ConversationOrchestrator:
         self._set_state(ConversationState.WAITING_AGENT)
         self._status("Cursor Agent が考えています...")
         try:
-            self._process_agent_turn(text)
+            perception_ctx = self._refresh_perception(text)
+            self._process_agent_turn(text, perception_ctx=perception_ctx)
         except Exception as exc:
             logger.exception("Agent error")
             self._status(f"エラー: {exc}")
@@ -208,13 +231,33 @@ class ConversationOrchestrator:
         self._status(f"{self.config.audio.hotkey.upper()} を押して次の発話")
         return True
 
-    def _process_agent_turn(self, user_text: str) -> None:
-        if self._dual_agent is not None:
-            self._process_dual_agent_turn(user_text)
-            return
-        self._process_single_agent_turn(user_text)
+    def _refresh_perception(self, user_text: str) -> str:
+        if self._perception is None:
+            return ""
+        try:
+            self._status("視覚情報を取得しています...")
+            self._perception.maybe_refresh(user_text)
+            ctx = self._perception.format_context()
+            if ctx:
+                self._status("視覚情報 OK")
+            return ctx
+        except Exception as exc:
+            logger.warning("Perception failed: %s", exc)
+            self._status(f"視覚取得失敗: {exc}")
+            return self._perception.format_context()
 
-    def _process_dual_agent_turn(self, user_text: str) -> None:
+    def _process_agent_turn(self, user_text: str, *, perception_ctx: str = "") -> None:
+        if self._dual_agent is not None:
+            self._process_dual_agent_turn(user_text, perception_ctx=perception_ctx)
+            return
+        self._process_single_agent_turn(
+            self._wrap_with_perception(user_text, perception_ctx),
+            original_user_text=user_text,
+        )
+
+    def _process_dual_agent_turn(
+        self, user_text: str, *, perception_ctx: str = ""
+    ) -> None:
         assert self._dual_agent is not None
         chunker = TextChunker(max_chunk_chars=self.config.orchestrator.max_chunk_chars)
         spoken_any = False
@@ -236,6 +279,7 @@ class ConversationOrchestrator:
         self._status("状況を解釈しています...")
         result = self._dual_agent.process_turn(
             user_text,
+            perception_context=perception_ctx,
             on_filler=on_filler,
             on_text_delta=on_delta,
         )
@@ -250,7 +294,10 @@ class ConversationOrchestrator:
         if not spoken_any and not self._barge_in_event.is_set():
             self._speak_safe("応答がありませんでした。")
 
-    def _process_single_agent_turn(self, user_text: str) -> None:
+    def _process_single_agent_turn(
+        self, user_text: str, *, original_user_text: str | None = None
+    ) -> None:
+        record_user_text = original_user_text or user_text
         run = self.agent.send(user_text)
         chunker = TextChunker(max_chunk_chars=self.config.orchestrator.max_chunk_chars)
         spoken_any = False
@@ -288,7 +335,7 @@ class ConversationOrchestrator:
         if self._memory is not None and assistant_text:
             self._memory.record_turn(
                 session_id=self._session_id,
-                user_text=user_text,
+                user_text=record_user_text,
                 assistant_text=assistant_text,
             )
 
@@ -363,6 +410,28 @@ class ConversationOrchestrator:
                 self.tts.keepalive()
             except Exception as exc:
                 logger.warning("Keepalive failed: %s", exc)
+
+    def _start_perception_hotkey_listener(self) -> None:
+        from pynput import keyboard
+
+        hotkey = self.config.perception.hotkey.lower()
+
+        def on_press(key) -> None:
+            if self._stop_event.is_set() or self._perception is None:
+                return
+            name = getattr(key, "name", None) or (
+                getattr(key, "char", "") or ""
+            ).lower()
+            if name == hotkey:
+                self._perception.arm_hotkey()
+
+        self._perception_hotkey_listener = keyboard.Listener(on_press=on_press)
+        self._perception_hotkey_listener.start()
+
+    def _stop_perception_hotkey_listener(self) -> None:
+        if self._perception_hotkey_listener is not None:
+            self._perception_hotkey_listener.stop()
+            self._perception_hotkey_listener = None
 
     @staticmethod
     def _status(message: str) -> None:

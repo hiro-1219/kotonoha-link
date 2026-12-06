@@ -62,3 +62,32 @@ memory:
   decay_exponent: 1.1
   forget_threshold: 0.05
   retrieval_boost: 0.1
+
+perception:
+  enabled: false
+  backend: ollama
+  ollama:
+    host: http://127.0.0.1:11434
+    model: gemma4:e4b
+    timeout_sec: 60
+  prompt: "この画像を日本語で簡潔に説明してください。写っている人物・物体・場所・画面内容・注目すべき変化に焦点を当ててください。"
+  max_context_chars: 400
+  snapshot_ttl_sec: 30
+  trigger: on_demand
+  trigger_keywords:
+    - 見て
+    - カメラ
+    - 画面
+    - 何が見える
+  hotkey: f10
+  camera:
+    enabled: true
+    device_index: 0
+    width: 640
+    height: 480
+    warmup_frames: 3
+  server:
+    enabled: false
+    host: 0.0.0.0
+    port: 8765
+    api_key: null

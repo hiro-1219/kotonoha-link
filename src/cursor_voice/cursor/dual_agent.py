@@ -58,11 +58,12 @@ class DualAgentPipeline:
         self,
         user_text: str,
         *,
+        perception_context: str = "",
         on_filler: Callable[[str], None] | None = None,
         on_text_delta: Callable[[str], None],
     ) -> TurnResult:
         memory_ctx = self.world_model.memory_context(user_text)
-        interpret = self._interpret(user_text, memory_ctx)
+        interpret = self._interpret(user_text, memory_ctx, perception_context)
 
         thinking_text: str | None = None
         if interpret.needs_thinking:
@@ -77,6 +78,7 @@ class DualAgentPipeline:
         spoken = self._stream_speak(
             user_text,
             memory_ctx=memory_ctx,
+            perception_context=perception_context,
             findings=thinking_text,
             direct_reply=interpret.direct_reply if not interpret.needs_thinking else None,
             on_text_delta=on_text_delta,
@@ -95,8 +97,15 @@ class DualAgentPipeline:
             needs_thinking=interpret.needs_thinking,
         )
 
-    def _interpret(self, user_text: str, memory_ctx: str) -> InterpretResult:
-        prompt = build_interpret_prompt(user_text, memory_ctx)
+    def _interpret(
+        self,
+        user_text: str,
+        memory_ctx: str,
+        perception_context: str,
+    ) -> InterpretResult:
+        prompt = build_interpret_prompt(
+            user_text, memory_ctx, perception_context=perception_context
+        )
         run = self.world_model.send(prompt)
         raw = self.world_model.collect_text(run)
         return parse_interpret_response(raw)
@@ -114,6 +123,7 @@ class DualAgentPipeline:
         user_text: str,
         *,
         memory_ctx: str,
+        perception_context: str,
         findings: str | None,
         direct_reply: str | None,
         on_text_delta: Callable[[str], None],
@@ -123,6 +133,7 @@ class DualAgentPipeline:
             findings=findings,
             direct_reply=direct_reply,
             memory_context=memory_ctx,
+            perception_context=perception_context,
             voice_preset=self.config.tts.aivoice.voice_preset,
             max_spoken_chars=self.config.cursor.persona.max_spoken_chars,
         )
@@ -147,6 +158,7 @@ class DualAgentPipeline:
         return self._stream_speak(
             user_text,
             memory_ctx=memory_ctx,
+            perception_context="",
             findings=None,
             direct_reply="こんにちは",
             on_text_delta=on_text_delta,

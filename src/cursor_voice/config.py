@@ -137,6 +137,53 @@ class MemoryConfig:
     retrieval_boost: float = 0.1
 
 
+DEFAULT_PERCEPTION_PROMPT = (
+    "この画像を日本語で簡潔に説明してください。"
+    "写っている人物・物体・場所・画面内容・注目すべき変化に焦点を当ててください。"
+)
+
+
+@dataclass
+class PerceptionOllamaConfig:
+    host: str = "http://127.0.0.1:11434"
+    model: str = "gemma4:e4b"
+    timeout_sec: float = 60.0
+
+
+@dataclass
+class PerceptionCameraConfig:
+    enabled: bool = True
+    device_index: int = 0
+    width: int = 640
+    height: int = 480
+    warmup_frames: int = 3
+
+
+@dataclass
+class PerceptionServerConfig:
+    enabled: bool = False
+    host: str = "0.0.0.0"
+    port: int = 8765
+    api_key: str | None = None
+
+
+@dataclass
+class PerceptionConfig:
+    enabled: bool = False
+    backend: str = "ollama"
+    ollama: PerceptionOllamaConfig = field(default_factory=PerceptionOllamaConfig)
+    prompt: str = DEFAULT_PERCEPTION_PROMPT
+    max_context_chars: int = 400
+    snapshot_ttl_sec: int = 30
+    trigger: str = "on_demand"
+    trigger_keywords: list[str] = field(
+        default_factory=lambda: ["見て", "カメラ", "画面", "何が見える"]
+    )
+    hotkey: str = "f10"
+    camera: PerceptionCameraConfig = field(default_factory=PerceptionCameraConfig)
+    server: PerceptionServerConfig = field(default_factory=PerceptionServerConfig)
+
+
 @dataclass
 class AppConfig:
     cursor: CursorConfig = field(default_factory=CursorConfig)
@@ -145,6 +192,7 @@ class AppConfig:
     audio: AudioConfig = field(default_factory=AudioConfig)
     orchestrator: OrchestratorConfig = field(default_factory=OrchestratorConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
+    perception: PerceptionConfig = field(default_factory=PerceptionConfig)
 
     @property
     def cursor_api_key(self) -> str:
@@ -235,5 +283,24 @@ def load_config(path: Path | None = None) -> AppConfig:
         ),
         memory=MemoryConfig(
             **{**MemoryConfig().__dict__, **data.get("memory", {})}
+        ),
+        perception=_load_perception_config(data.get("perception", {})),
+    )
+
+
+def _load_perception_config(data: dict[str, Any]) -> PerceptionConfig:
+    base = PerceptionConfig()
+    nested = {"ollama", "camera", "server"}
+    fields = {k: v for k, v in data.items() if k not in nested}
+    return PerceptionConfig(
+        **{**{k: v for k, v in base.__dict__.items() if k not in nested}, **fields},
+        ollama=PerceptionOllamaConfig(
+            **{**base.ollama.__dict__, **data.get("ollama", {})}
+        ),
+        camera=PerceptionCameraConfig(
+            **{**base.camera.__dict__, **data.get("camera", {})}
+        ),
+        server=PerceptionServerConfig(
+            **{**base.server.__dict__, **data.get("server", {})}
         ),
     )

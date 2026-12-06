@@ -139,6 +139,41 @@ def cmd_doctor(config_path: Path | None) -> int:
     except OSError as exc:
         check("Memory store", False, str(exc))
 
+    if config.perception.enabled:
+        from cursor_voice.perception.backends.ollama_gemma import OllamaGemmaBackend
+        from cursor_voice.perception.sources.usb_camera import UsbCameraSource
+
+        backend = OllamaGemmaBackend(
+            host=config.perception.ollama.host,
+            model=config.perception.ollama.model,
+            timeout_sec=config.perception.ollama.timeout_sec,
+        )
+        ollama_ok = backend.check_connection()
+        check(
+            "Ollama server",
+            ollama_ok,
+            config.perception.ollama.host if ollama_ok else "start Ollama",
+        )
+        if ollama_ok:
+            model_ok = backend.has_model()
+            check(
+                f"Ollama model '{config.perception.ollama.model}'",
+                model_ok,
+                f"run: ollama pull {config.perception.ollama.model}"
+                if not model_ok
+                else "",
+            )
+        if config.perception.camera.enabled:
+            cam_ok = UsbCameraSource.is_available(
+                config.perception.camera.device_index
+            )
+            check(
+                f"USB camera (index {config.perception.camera.device_index})",
+                cam_ok,
+            )
+    else:
+        check("Perception", True, "disabled in config")
+
     return 0 if ok else 1
 
 
@@ -242,6 +277,74 @@ def cmd_test(config_path: Path | None, *, with_agent: bool) -> int:
     return 0
 
 
+def cmd_perception_test_camera(config_path: Path | None) -> int:
+    config = load_config(config_path)
+    if not config.perception.enabled:
+        print("Perception is disabled. Set perception.enabled: true in config.yaml")
+        return 1
+    from cursor_voice.perception.hub import PerceptionHub
+
+    hub = PerceptionHub(config)
+    print("Capturing from USB camera and analyzing with Gemma 4 (Ollama)...")
+    try:
+        snap = hub.capture_and_analyze()
+    except Exception as exc:
+        print(f"[FAIL] {exc}")
+        return 1
+    print()
+    print(f"Source: {snap.source_id}")
+    print(f"Model:  {snap.model}")
+    print(f"Time:   {snap.captured_at.isoformat()}")
+    print()
+    print(snap.description)
+    return 0
+
+
+def cmd_perception_snap(config_path: Path | None) -> int:
+    import json
+
+    config = load_config(config_path)
+    if not config.perception.enabled:
+        print("Perception is disabled.")
+        return 1
+    from cursor_voice.perception.hub import PerceptionHub
+
+    hub = PerceptionHub(config)
+    snap = hub.latest_snapshot()
+    if snap is None:
+        print("No snapshot yet. Run: cursor-voice perception test-camera")
+        return 1
+    print(
+        json.dumps(
+            {
+                "frame_id": snap.frame_id,
+                "source_id": snap.source_id,
+                "model": snap.model,
+                "captured_at": snap.captured_at.isoformat(),
+                "description": snap.description,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_perception_serve(config_path: Path | None) -> int:
+    config = load_config(config_path)
+    if not config.perception.enabled:
+        print("Perception is disabled.")
+        return 1
+    from cursor_voice.perception.hub import PerceptionHub
+    from cursor_voice.perception.server import run_perception_server
+
+    hub = PerceptionHub(config)
+    port = config.perception.server.port
+    print(f"Starting perception API on :{port} ...")
+    run_perception_server(hub)
+    return 0
+
+
 def cmd_memory_list(config_path: Path | None) -> int:
     config = load_config(config_path)
     if not config.memory.enabled:
@@ -320,6 +423,18 @@ def main(argv: list[str] | None = None) -> None:
         help="Delete all memories",
     )
 
+    perception_parser = sub.add_parser(
+        "perception", help="Camera vision via Gemma 4 (Ollama)"
+    )
+    perception_sub = perception_parser.add_subparsers(
+        dest="perception_command", required=True
+    )
+    perception_sub.add_parser(
+        "test-camera", help="Capture USB frame and describe with Gemma 4"
+    )
+    perception_sub.add_parser("snap", help="Show latest perception snapshot JSON")
+    perception_sub.add_parser("serve", help="Run perception HTTP API server")
+
     args = parser.parse_args(argv)
 
     if args.command == "memory":
@@ -327,6 +442,15 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(cmd_memory_list(args.config))
         if args.memory_command == "forget":
             sys.exit(cmd_memory_forget(args.config, forget_all=args.all))
+        sys.exit(1)
+
+    if args.command == "perception":
+        if args.perception_command == "test-camera":
+            sys.exit(cmd_perception_test_camera(args.config))
+        if args.perception_command == "snap":
+            sys.exit(cmd_perception_snap(args.config))
+        if args.perception_command == "serve":
+            sys.exit(cmd_perception_serve(args.config))
         sys.exit(1)
 
     commands = {
