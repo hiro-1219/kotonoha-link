@@ -2,9 +2,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from cursor_voice.config import AppConfig
-from cursor_voice.cursor.dual_agent import DualAgentPipeline
-from cursor_voice.cursor.prompts import InterpretResult
+from kotonoha_link.config import AppConfig
+from kotonoha_link.cursor.dual_agent import DualAgentPipeline
+from kotonoha_link.cursor.prompts import InterpretResult
 
 
 @pytest.fixture

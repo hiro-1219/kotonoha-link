@@ -1,4 +1,4 @@
-from cursor_voice.tts.chunker import TextChunker
+from kotonoha_link.tts.chunker import TextChunker
 
 
 def test_long_text_splits_by_max_chars():

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
-from cursor_voice.memory.models import EpisodicMemory, SemanticMemory
-from cursor_voice.memory.retrieval import BM25, rank_episodes, rank_semantic
+from kotonoha_link.memory.models import EpisodicMemory, SemanticMemory
+from kotonoha_link.memory.retrieval import BM25, rank_episodes, rank_semantic
 
 
 def test_bm25_prefers_matching_document():

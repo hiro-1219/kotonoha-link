@@ -1,4 +1,4 @@
-from cursor_voice.perception.trigger import should_capture
+from kotonoha_link.perception.trigger import should_capture
 
 
 def test_on_demand_keyword():

@@ -1,4 +1,4 @@
-from cursor_voice.memory.extract import (
+from kotonoha_link.memory.extract import (
     extract_entities,
     extract_gists,
     extract_keywords,
@@ -13,10 +13,10 @@ def test_extract_keywords_japanese():
 
 
 def test_extract_entities_katakana_and_quoted():
-    entities = extract_entities("琴葉茜の声で「テスト」します CursorVoice")
+    entities = extract_entities("琴葉茜の声で「テスト」します KotonohaLink")
     assert "琴葉茜" in entities
     assert "テスト" in entities
-    assert "CursorVoice" in entities
+    assert "KotonohaLink" in entities
 
 
 def test_extract_gists_preference():

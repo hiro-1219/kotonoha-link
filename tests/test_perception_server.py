@@ -4,10 +4,10 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from cursor_voice.config import AppConfig
-from cursor_voice.perception.hub import PerceptionHub
-from cursor_voice.perception.models import PerceptionFrame
-from cursor_voice.perception.server import create_perception_app
+from kotonoha_link.config import AppConfig
+from kotonoha_link.perception.hub import PerceptionHub
+from kotonoha_link.perception.models import PerceptionFrame
+from kotonoha_link.perception.server import create_perception_app
 
 
 class MockBackend:

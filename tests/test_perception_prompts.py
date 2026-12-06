@@ -1,4 +1,4 @@
-from cursor_voice.cursor.prompts import build_interpret_prompt, build_speak_prompt
+from kotonoha_link.cursor.prompts import build_interpret_prompt, build_speak_prompt
 
 
 def test_interpret_includes_vision():

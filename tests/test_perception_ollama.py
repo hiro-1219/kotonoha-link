@@ -3,8 +3,8 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
-from cursor_voice.perception.backends.ollama_gemma import OllamaGemmaBackend
-from cursor_voice.perception.models import PerceptionFrame
+from kotonoha_link.perception.backends.ollama_gemma import OllamaGemmaBackend
+from kotonoha_link.perception.models import PerceptionFrame
 
 
 def test_ollama_analyze_payload():

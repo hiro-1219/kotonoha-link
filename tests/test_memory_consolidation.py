@@ -1,8 +1,8 @@
 from datetime import datetime
 
-from cursor_voice.memory.consolidation import Consolidator
-from cursor_voice.memory.models import EpisodicMemory
-from cursor_voice.memory.store import MemoryStore
+from kotonoha_link.memory.consolidation import Consolidator
+from kotonoha_link.memory.models import EpisodicMemory
+from kotonoha_link.memory.store import MemoryStore
 
 
 def test_consolidation_merges_duplicate_gists(tmp_path):

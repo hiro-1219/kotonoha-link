@@ -1,7 +1,7 @@
 import json
 
-from cursor_voice.config import AppConfig
-from cursor_voice.cursor.prompts import (
+from kotonoha_link.config import AppConfig
+from kotonoha_link.cursor.prompts import (
     build_interpret_prompt,
     build_speak_prompt,
     build_thinking_bootstrap,

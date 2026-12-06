@@ -1,6 +1,6 @@
 import pytest
 
-from cursor_voice.tts.aivoice import AivoiceTTS
+from kotonoha_link.tts.aivoice import AivoiceTTS
 
 
 @pytest.mark.integration

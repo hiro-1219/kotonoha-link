@@ -1,5 +1,5 @@
-from cursor_voice.tts.chunker import TextChunker
-from cursor_voice.tts.sanitizer import sanitize_for_tts
+from kotonoha_link.tts.chunker import TextChunker
+from kotonoha_link.tts.sanitizer import sanitize_for_tts
 
 
 def test_sanitize_removes_code_block():

@@ -53,7 +53,7 @@ orchestrator:
 
 memory:
   enabled: true
-  store_dir: null   # null → ~/.cursor-voice/memory/
+  store_dir: null   # null → ~/.kotonoha-link/memory/
   max_episodes: 3
   max_semantics: 5
   max_context_chars: 600

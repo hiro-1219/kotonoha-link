@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
-from cursor_voice.config import AppConfig
-from cursor_voice.perception.hub import PerceptionHub
-from cursor_voice.perception.models import PerceptionFrame, PerceptionSnapshot
+from kotonoha_link.config import AppConfig
+from kotonoha_link.perception.hub import PerceptionHub
+from kotonoha_link.perception.models import PerceptionFrame, PerceptionSnapshot
 
 
 class MockBackend:

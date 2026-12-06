@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from cursor_voice.config import AppConfig
-from cursor_voice.cursor.persona import build_bootstrap_prompt, resolve_persona_path
+from kotonoha_link.config import AppConfig
+from kotonoha_link.cursor.persona import build_bootstrap_prompt, resolve_persona_path
 
 
 def test_resolve_persona_akane(tmp_path: Path):

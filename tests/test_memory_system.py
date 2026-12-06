@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from cursor_voice.memory.system import MemorySettings, MemorySystem
+from kotonoha_link.memory.system import MemorySettings, MemorySystem
 
 
 def test_memory_system_e2e(tmp_path):

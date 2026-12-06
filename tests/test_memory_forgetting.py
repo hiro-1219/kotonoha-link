@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
-from cursor_voice.memory.forgetting import apply_decay, should_forget_episode
-from cursor_voice.memory.models import EpisodicMemory
+from kotonoha_link.memory.forgetting import apply_decay, should_forget_episode
+from kotonoha_link.memory.models import EpisodicMemory
 
 
 def test_apply_decay_decreases_over_time():

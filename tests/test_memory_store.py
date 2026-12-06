@@ -1,7 +1,22 @@
 from datetime import datetime
 
-from cursor_voice.memory.models import EpisodicMemory
-from cursor_voice.memory.store import MemoryStore, resolve_store_path
+from kotonoha_link.memory.models import EpisodicMemory
+from kotonoha_link.memory.store import MemoryStore, default_memory_dir, resolve_store_path
+
+
+def test_default_memory_directory_preserves_existing_database(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    current = tmp_path / ".kotonoha-link" / "memory"
+    legacy = tmp_path / ".cursor-voice" / "memory"
+    assert default_memory_dir() == current
+    legacy.mkdir(parents=True)
+    (legacy / "memory.db").touch()
+    assert default_memory_dir() == legacy
+    current.mkdir(parents=True)
+    (current / "memory.db").touch()
+    assert default_memory_dir() == current
 
 
 def test_store_persistence_roundtrip(tmp_path):
